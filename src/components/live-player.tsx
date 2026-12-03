@@ -173,13 +173,21 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
       hls.loadSource(mediaUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, (_evt, manifestData) => {
-        // H.265 检测：大量国内 IPTV 源为 HEVC 编码，Chromium 内核通常无法软解
+        // H.265 检测：大量国内 IPTV 源为 HEVC 编码，hls.js 无法软解。
+        // 设备若支持硬解 H.265（Safari / 部分 Edge），直接交原生 <video> 播放；
+        // 不支持软解的 Chromium 内核则给出明确提示，避免误判为“源已失效”。
         const videoCodecs = (manifestData.levels || []).map((l) => l.videoCodec || '').join(',');
         if (/hvc1|hev1|hevc/i.test(videoCodecs)) {
-          const support = video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"');
-          if (!support) {
-            showHint('该频道为 H.265 编码，当前浏览器可能无法解码，建议用 Edge/Safari');
+          const canDecodeHevc =
+            video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') ||
+            video.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"');
+          if (canDecodeHevc) {
+            showHint('该频道为 H.265，改用系统原生播放...');
+            setupNative(video, mediaUrl, true, '该频道为 H.265 编码，当前浏览器无法解码，请用系统播放器或官方 App 打开');
+            return;
           }
+          setError('该频道为 H.265 编码，当前浏览器无法解码，请用 Safari 或官方 App 观看');
+          return;
         }
         video.play().catch(() => {});
       });
@@ -195,7 +203,7 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
             hls.recoverMediaError();
             return;
           }
-          setError('直播流解码失败，可能该频道编码不受当前浏览器支持，请尝试其他频道');
+          setError('直播流解码失败，可能该频道为 H.265 编码、当前浏览器不支持，请用 Safari 或官方 App 观看');
           return;
         }
         if (!playbackStarted) {
@@ -466,3 +474,4 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
     </div>
   );
 }
+
