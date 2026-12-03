@@ -16,5 +16,6 @@ export const BUILTIN_LIVE_SOURCES: Omit<LiveSourceConfig, 'key'>[] = [
   { name: 'CCTV11 戏曲', url: 'http://124.165.251.82:85/tsfile/live/0011_1.m3u8?key=txiptv&playlive=1&authid=0' },
   { name: 'CCTV12 社会与法', url: 'http://124.165.251.82:85/tsfile/live/0012_1.m3u8?key=txiptv&playlive=1&authid=0' },
   { name: 'CCTV13 新闻', url: 'http://ali-m-l.cztv.com/channels/lantian/channel21/1080p.m3u8' },
+  { name: 'CCTV14 少儿', url: 'http://124.165.251.82:85/tsfile/live/0014_1.m3u8?key=txiptv&playlive=1&authid=0' },
   { name: 'CGTN 国际', url: 'https://0472.org/hls/cgtn.m3u8' },
 ];
