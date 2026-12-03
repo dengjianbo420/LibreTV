@@ -21,6 +21,7 @@ import { LiveEpgPanel } from '@/components/live-epg-panel';
 import { Spinner } from '@/components/states';
 import { useAuth } from '@/components/auth';
 import { allLiveSources, useAppStore } from '@/lib/store';
+import { BUILTIN_LIVE_SOURCES } from '@/lib/default-live-sources';
 import { cn } from '@/lib/utils';
 import { SmartImage } from '@/components/smart-image';
 
@@ -67,6 +68,20 @@ function LiveContent() {
     return allLiveSources({ liveEnvSources, liveSubscriptions }).filter((s) => selected.has(s.url));
   }, [liveSelectedUrls, liveEnvSources, liveSubscriptions]);
 
+  // 内置直连流本身就是单个频道（不是 M3U 订阅清单），解析后没有频道行；
+  // 这里把它们直接作为可选频道并入列表，移动端/桌面点开即可播放。
+  const builtinDirectChannels = useMemo<LiveChannelItem[]>(
+    () =>
+      BUILTIN_LIVE_SOURCES.map((s, i) => ({
+        id: `builtin_live_${i}`,
+        name: s.name,
+        url: s.url,
+        group: '内置央视频道',
+        sourceUrl: s.url,
+      })),
+    []
+  );
+
   // 聚合全部直播源的 M3U 解析结果（单源失败不影响整体）
   const playlistsQuery = useQuery({
     queryKey: ['livePlaylists', sources.map((s) => s.url).join('|')],
@@ -93,11 +108,17 @@ function LiveContent() {
         list.push({ ...c, epg: source.epg, sourceUrl: source.url });
       }
     }
+    // 内置直连频道：未被某个订阅清单重复收录时补入
+    for (const c of builtinDirectChannels) {
+      if (seen.has(c.url)) continue;
+      seen.add(c.url);
+      list.push(c);
+    }
     const groups = [...new Set(list.map((c) => c.group).filter((g): g is string => Boolean(g)))].sort(
       (a, b) => a.localeCompare(b, 'zh')
     );
     return { channels: list, groups, failedCount: failed };
-  }, [playlistsQuery.data]);
+  }, [playlistsQuery.data, builtinDirectChannels]);
 
   // 当前频道：优先取列表内完整对象（含台标），否则由 URL 参数重建
   const currentUrl = searchParams.get('url') || '';
@@ -244,7 +265,7 @@ function LiveContent() {
                         : '请先在设置中添加直播源（M3U 订阅）'
                       : playlistsQuery.isLoading
                         ? '频道列表加载中...'
-                        : '从右侧选择一个频道开始观看'}
+                        : '从频道列表中选择一个频道开始观看'}
                   </p>
                 </div>
               )}
@@ -453,8 +474,8 @@ function LiveContent() {
           </aside>
         </div>
 
-        {/* 移动端呼出频道列表的悬浮按钮 */}
-        {!listOpen && channels.length > 0 && (
+        {/* 移动端呼出频道列表的悬浮按钮（有频道时始终显示，避免订阅未解析出频道时找不到入口） */}
+        {!listOpen && (
           <button
             className="fixed bottom-4 right-4 z-30 flex items-center gap-1.5 rounded-full bg-accent px-4 py-2.5 text-sm text-on-accent shadow-lg lg:hidden"
             onClick={() => setListOpen(true)}
