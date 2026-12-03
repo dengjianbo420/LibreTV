@@ -5,6 +5,7 @@ import { getEnvLiveSources } from '@/lib/env-live-sources';
 import { getEnvSubscriptions } from '@/lib/env-subscriptions';
 import { getEnvRecommendSource } from '@/lib/env-recommend-source';
 import { getEnvImageMode } from '@/lib/env-image-mode';
+import { BUILTIN_SOURCES } from '@/lib/default-sources';
 
 export const runtime = 'nodejs';
 
@@ -12,13 +13,18 @@ export const runtime = 'nodejs';
 export async function GET(req: Request) {
   const passwordRequired = isPasswordConfigured();
   const verified = passwordRequired && sessionFromCookieHeader(req.headers.get('cookie'));
+  const envSources = getEnvSources();
+  const defaultSources = [
+    ...BUILTIN_SOURCES.map((s, i) => ({ ...s, key: `builtin_${i}` })),
+    ...envSources,
+  ];
   return NextResponse.json({
     passwordRequired,
     verified,
     // 构建时由 next.config.ts 从 package.json 注入
     version: process.env.APP_VERSION || 'dev',
-    // 部署者通过 DEFAULT_SOURCES 预置的采集站
-    defaultSources: getEnvSources(),
+    // 内置源 + 部署者通过 DEFAULT_SOURCES 预置的采集站
+    defaultSources,
     // 部署者通过 DEFAULT_LIVE_SOURCES 预置的直播源（M3U 订阅）
     defaultLiveSources: getEnvLiveSources(),
     // 部署者通过 DEFAULT_SUBSCRIPTIONS 预置的 SourceList 订阅链接
