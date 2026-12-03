@@ -3,6 +3,16 @@
 @tailwind utilities;
 
 /*
+ * Netlify Free 公开站点会在页面右下角注入 216×92 的「Powered by Netlify」
+ * 徽章 iframe（id=nl-badge-frame），z-index 接近最大值，恰好压住移动端右下角的
+ * 「频道」悬浮按钮与底部抽屉右下区域，导致点不到。隐藏该注入元素即可；
+ * 徽章也可在 Netlify 控制台 Project configuration → General 里整体关闭。
+ */
+#nl-badge-frame {
+  display: none !important;
+}
+
+/*
  * 语义化配色（RGB 三元组，供 Tailwind 以 <alpha-value> 注入透明度）：
  * 深色主题沿用旧版 LibreTV 配色；浅色主题为对应的白底变体。
  */
