@@ -23,6 +23,10 @@ const STREAM_PROXY_PREFIX = '/api/live/stream';
 /** 代理地址（查询串形式：路径里的 %2F 会被 EdgeOne 等网关归一化，查询串不受影响） */
 const STREAM_PROXY_BASE = '/api/live/stream?url=';
 
+/** 官方 App 跳转：网页解不了 H.265 时引导用户用央视频 App / 官网观看 */
+const YANGSHIPIN_APP_URL = 'https://apps.apple.com/app/id1479814602';
+const YANGSHIPIN_WEB_URL = 'https://www.yangshipin.cn/';
+
 export function isFlvUrl(url: string): boolean {
   return /\.flv(\?|$)/i.test(url);
 }
@@ -83,48 +87,43 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
     setOsdTitle(title);
     if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
     osdTimerRef.current = setTimeout(() => setOsdTitle(''), 2500);
-    return () => {
-      if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
-    };
   }, [url, title]);
 
-  const showHint = (text: string) => {
-    setHint(text);
-    if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
-    hintTimerRef.current = setTimeout(() => setHint(''), 2500);
-  };
+  useEffect(() => {
+    return () => {
+      if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+      if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
-    if (!containerRef.current || !url) return;
-    setError('');
-    setLoading(true);
-    setShowPoster(true);
-
-    let playbackStarted = false;
     let disposed = false;
     let destroyed = false;
-    /** 原生播放注册的 error 监听清理函数（切台/销毁时调用） */
-    let nativeCleanup: (() => void) | null = null;
+    let playbackStarted = false;
+    let mediaRecoverCount = 0;
+    let liveNetRetryCount = 0;
 
     const cleanupEngines = () => {
-      hlsRef.current?.destroy();
-      hlsRef.current = null;
-      if (mpegtsRef.current) {
-        try { mpegtsRef.current.pause(); } catch { /* 忽略 */ }
-        try { mpegtsRef.current.destroy(); } catch { /* 忽略 */ }
-        mpegtsRef.current = null;
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
       }
-      if (nativeCleanup) {
-        try { nativeCleanup(); } catch { /* 忽略 */ }
-        nativeCleanup = null;
+      if (mpegtsRef.current) {
+        try {
+          mpegtsRef.current.destroy();
+        } catch {
+          /* 忽略 */
+        }
+        mpegtsRef.current = null;
       }
     };
 
-    /**
-     * 原生播放：mp4/webm 等容器交给 <video> 直接播放。
-     * 也作为 HLS 两级都失败后的兜底——覆盖"地址没有 .m3u8 后缀但内容其实是 MP4"的源。
-     * 直连失败（CORS/混合内容）时再走一次代理。
-     */
+    const showHint = (text: string) => {
+      setHint(text);
+      if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
+      hintTimerRef.current = setTimeout(() => setHint(''), 3000);
+    };
+
     const setupNative = (
       video: HTMLVideoElement,
       mediaUrl: string,
@@ -132,41 +131,30 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
       failMessage?: string
     ) => {
       cleanupEngines();
-      const onError = () => {
-        video.removeEventListener('error', onError);
-        nativeCleanup = null;
-        if (disposed || destroyed) return;
-        if (allowProxyFallback && !mediaUrl.startsWith(STREAM_PROXY_PREFIX)) {
+      video.src = mediaUrl;
+      video.play().catch(() => {
+        if (!playbackStarted && allowProxyFallback && !mediaUrl.startsWith(STREAM_PROXY_PREFIX)) {
           showHint('直连失败，改用代理重试...');
-          setupNative(video, proxyUrl(url), false, failMessage);
+          setupNative(video, proxyUrl(url), false);
           return;
         }
-        setError(failMessage || '该地址不是可播放的直播流（内容可能是文件或错误提示）');
-      };
-      video.addEventListener('error', onError);
-      nativeCleanup = () => video.removeEventListener('error', onError);
-      video.src = mediaUrl;
-      video.load();
-      video.play().catch(() => {});
+        if (failMessage) setError(failMessage);
+      });
     };
 
-    /** HLS 直播参数：小缓冲、快速追帧；与点播（大缓冲、进度恢复）刻意区分 */
     const setupHls = (video: HTMLVideoElement, mediaUrl: string, stage: 'direct' | 'proxy') => {
       cleanupEngines();
-      let liveNetRetryCount = 0;
-      let mediaRecoverCount = 0;
       const hlsConfig: Partial<HlsConfig> = {
-        debug: false,
-        enableWorker: true,
         liveSyncDurationCount: 3,
-        lowLatencyMode: false,
+        liveMaxLatencyDurationCount: 6,
+        maxBufferLength: 30,
         backBufferLength: 30,
-        maxBufferLength: 20,
-        maxMaxBufferLength: 40,
-        manifestLoadingMaxRetry: 2,
-        manifestLoadingRetryDelay: 1000,
-        fragLoadingMaxRetry: 4,
-        fragLoadingRetryDelay: 800,
+        manifestLoadingTimeOut: 10_000,
+        manifestLoadingMaxRetry: 1,
+        levelLoadingTimeOut: 10_000,
+        levelLoadingMaxRetry: 1,
+        fragLoadingTimeOut: 10_000,
+        fragLoadingMaxRetry: 1,
       };
       const hls = new Hls(hlsConfig);
       hlsRef.current = hls;
@@ -175,7 +163,7 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
       hls.on(Hls.Events.MANIFEST_PARSED, (_evt, manifestData) => {
         // H.265 检测：大量国内 IPTV 源为 HEVC 编码，hls.js 无法软解。
         // 设备若支持硬解 H.265（Safari / 部分 Edge），直接交原生 <video> 播放；
-        // 不支持软解的 Chromium 内核则给出明确提示，避免误判为“源已失效”。
+        // 不支持软解的 Chromium 内核则给出明确提示，避免误判为"源已失效"。
         const videoCodecs = (manifestData.levels || []).map((l) => l.videoCodec || '').join(',');
         if (/hvc1|hev1|hevc/i.test(videoCodecs)) {
           const canDecodeHevc =
@@ -186,7 +174,7 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
             setupNative(video, mediaUrl, true, '该频道为 H.265 编码，当前浏览器无法解码，请用系统播放器或官方 App 打开');
             return;
           }
-          setError('该频道为 H.265 编码，当前浏览器无法解码，请用 Safari 或官方 App 观看');
+          setError('该频道为 H.265 编码，当前浏览器无法解码，建议用官方 App 观看');
           return;
         }
         video.play().catch(() => {});
@@ -203,7 +191,7 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
             hls.recoverMediaError();
             return;
           }
-          setError('直播流解码失败，可能该频道为 H.265 编码、当前浏览器不支持，请用 Safari 或官方 App 观看');
+          setError('直播流解码失败，可能该频道为 H.265 编码、当前浏览器不支持，建议用官方 App 观看');
           return;
         }
         if (!playbackStarted) {
@@ -451,19 +439,38 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
         </div>
       )}
       {error && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/80">
-          <p className="text-danger text-sm px-4 text-center">{error}</p>
-          <button
-            className="btn-ghost text-xs !bg-white/10 !text-white !border-white/20"
-            onClick={() => {
-              // 重建播放器实例即可，无需整页刷新
-              setError('');
-              setHint('');
-              setRetryNonce((n) => n + 1);
-            }}
-          >
-            重新加载
-          </button>
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-4">
+          <p className="text-danger text-sm text-center">{error}</p>
+          {/* 官方 App 跳转：网页解码失败时，引导到央视频 App / 官网观看 */}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <a
+              href={YANGSHIPIN_APP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-ghost text-xs !bg-accent/15 !text-accent !border-accent/30"
+            >
+              用央视频 App 打开
+            </a>
+            <a
+              href={YANGSHIPIN_WEB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-ghost text-xs !bg-white/10 !text-white !border-white/20"
+            >
+              官网观看
+            </a>
+            <button
+              className="btn-ghost text-xs !bg-white/10 !text-white !border-white/20"
+              onClick={() => {
+                // 重建播放器实例即可，无需整页刷新
+                setError('');
+                setHint('');
+                setRetryNonce((n) => n + 1);
+              }}
+            >
+              重新加载
+            </button>
+          </div>
         </div>
       )}
       {hint && (
@@ -474,4 +481,3 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
     </div>
   );
 }
-
