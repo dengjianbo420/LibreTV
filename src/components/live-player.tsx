@@ -302,7 +302,7 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
     if (touchPointer) Artplayer.CONTROL_HIDE_TIME = TOUCH_CONTROL_HIDE_MS;
 
     const art = new Artplayer({
-      container: containerRef.current,
+      container: containerRef.current!,
       url,
       // 原生容器统一用 'mp4'（仅用于选择处理函数，实际容器由浏览器嗅探）
       type: engine === 'flv' ? 'flv' : engine === 'native' ? 'mp4' : 'm3u8',
